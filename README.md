@@ -1,6 +1,6 @@
 # MetricLens · 多智能体数据分析工作台
 
-[![Python 3.11–3.13](https://img.shields.io/badge/Python-3.11--3.13-3776AB?logo=python&logoColor=white)](pyproject.toml) [![License MIT](https://img.shields.io/badge/License-MIT-247A60)](LICENSE)
+[![CI](https://github.com/GaoleDai/MetricLens-MultiAgent-Analytics/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/GaoleDai/MetricLens-MultiAgent-Analytics/actions/workflows/ci.yml) [![Python 3.11–3.13](https://img.shields.io/badge/Python-3.11--3.13-3776AB?logo=python&logoColor=white)](pyproject.toml) [![License MIT](https://img.shields.io/badge/License-MIT-247A60)](LICENSE)
 
 MetricLens 让用户在网页或飞书里查询数据、核对计算口径，并把结果做成可修订的 HTML 或 Excel 报告。数据可以来自 CSV、Excel、静态 HTML 或授权的 PostgreSQL 表。
 
@@ -17,6 +17,17 @@ MetricLens 让用户在网页或飞书里查询数据、核对计算口径，并
 | 确认口径 | Olist 示例按购买时间筛选已交付订单，按客户州分组，用商品成交额排序。支付额只作对照。 |
 | 分别计算 | 商品成交额汇总商品行的 `price`，不含运费。支付额汇总支付记录的 `payment_value`。两条路径分别关联订单，避免重复计数。 |
 | 交付与修订 | 报告引用已登记的分析结果。已有完整排名且授权仍有效时，可据此缩小范围。新版单独保存，原版仍可下载。 |
+
+<details>
+<summary>观看报告修订演示 · 26 秒</summary>
+
+在对话中打开月度收入报告，放大图表，再基于版本 2 修改标题。新附件标明「版本 3 · 基于版本 2」，方便回到上一版核对。
+
+![预览收入图表并将报告从版本 2 修订为版本 3](docs/screenshots/report-revision.gif)
+
+本次录屏使用合成数据。工作台、API 和报告服务实际运行，离线测试脚本按预设流程处理修订请求，未调用在线模型。
+
+</details>
 
 <details>
 <summary>查看完整工作台截图</summary>
