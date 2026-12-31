@@ -107,18 +107,15 @@ def test_kb_refresh_recovers_deleted_maintenance_session(client):
     assert client.post('/api/v1/kb/refresh').status_code == 202
 
 
-def test_artifact_download_only_after_success_and_hash_matches(client):
+def test_artifact_download_only_after_success_and_hash_matches(client, generated_html):
     sid = session(client)
-    task = client.post(f'/api/v1/sessions/{sid}/messages', json={'content': 'review'}).json()
-    tid = task['task_id']
     store = client.app.state.store
-    output = store.root / 'report' / sid / tid / 'report.html'
-    output.parent.mkdir(parents=True)
-    output.write_text('<html>review</html>')
-    artifact = store.register_artifact(output, tid, sid, 'report')
-    url = f'/api/v1/artifacts/{artifact.artifact_id}/download'
+    tid, report_id, output, result = generated_html(store, sid)
+    url = f'/api/v1/artifacts/{report_id}/download'
     assert client.get(url).status_code == 409
     store.update_task(tid, status='succeeded')
+    assert client.get(url).status_code == 422  # The report has not been delivered yet.
+    store.update_task(tid, status='succeeded', result=result)
     response = client.get(url)
     assert response.status_code == 200
     assert response.headers['content-disposition'].startswith('attachment')

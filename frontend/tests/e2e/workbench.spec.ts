@@ -417,6 +417,8 @@ test('format menu stays visible with normal motion on a narrow screen', async ({
   await page.getByText('HTML 报告', { exact: true }).click();
   await format.press('Escape');
   await expect(page.locator('.ds-composer-context')).toContainText('HTML 报告');
+  // The popup portal stays mounted during the exit animation.
+  await expect(page.locator('.ant-select-dropdown:visible')).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 

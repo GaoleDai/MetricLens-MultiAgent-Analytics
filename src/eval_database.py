@@ -27,10 +27,14 @@ def synthetic_postgres(directory):
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90, **options)
     if initialized.returncode:
         raise RuntimeError('Private evaluation initdb failed')
+    # Windows already uses TCP only. Keep Linux runners out of /var/run/postgresql.
+    server_options = f'-h 127.0.0.1 -p {port} -F'
+    if os.name != 'nt':
+        server_options += " -c unix_socket_directories=''"
     running = False
     try:
         subprocess.run([str(binary/'pg_ctl'), '-D', str(data), '-l', str(directory/'postgres.log'), '-o',
-            f'-h 127.0.0.1 -p {port} -F', '-w', 'start'], check=True,
+            server_options, '-w', 'start'], check=True,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90, **options)
         running = True
         admin = dict(host='127.0.0.1', port=port, user='eval_admin', dbname='postgres', autocommit=True)

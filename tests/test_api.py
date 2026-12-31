@@ -176,18 +176,15 @@ def test_error_envelope_unknown_ids_and_formats(client):
     assert client.get('/api/v1/artifacts/.env/download').status_code == 422
 
 
-def test_download_only_registered_completed_untampered(client):
+def test_download_only_registered_completed_untampered(client, generated_html):
     sid = new_session(client)
-    task = client.post(f'/api/v1/sessions/{sid}/messages', json={'content': 'test'}).json()
-    tid = task['task_id']
     store = client.app.state.store
-    path = store.root / 'report' / sid / tid / 'report.html'
-    path.parent.mkdir(parents=True)
-    path.write_text('<html>report</html>')
-    artifact = store.register_artifact(path, tid, sid, 'report')
-    url = f'/api/v1/artifacts/{artifact.artifact_id}/download'
+    tid, report_id, path, result = generated_html(store, sid)
+    url = f'/api/v1/artifacts/{report_id}/download'
     assert client.get(url).status_code == 409
     store.update_task(tid, status='succeeded')
+    assert client.get(url).status_code == 422  # The report has not been delivered yet.
+    store.update_task(tid, status='succeeded', result=result)
     response = client.get(url)
     assert response.status_code == 200
     assert 'attachment' in response.headers['content-disposition']
