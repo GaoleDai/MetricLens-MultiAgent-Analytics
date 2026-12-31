@@ -1,5 +1,7 @@
 # MetricLens · 多智能体数据分析工作台
 
+[![Python 3.11–3.13](https://img.shields.io/badge/Python-3.11--3.13-3776AB?logo=python&logoColor=white)](pyproject.toml) [![License MIT](https://img.shields.io/badge/License-MIT-247A60)](LICENSE)
+
 MetricLens 让用户在网页或飞书里查询数据、核对计算口径，并把结果做成可修订的 HTML 或 Excel 报告。数据可以来自 CSV、Excel、静态 HTML 或授权的 PostgreSQL 表。
 
 **Deep Agents** 负责日常分析，复杂任务可启用 **LangGraph** 编排。每份报告保留分析结果与来源的关联，方便复核数字和对比版本。
@@ -135,6 +137,8 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 首次安装时复制模板。已有 `.env` 时保留原文件。填写 `API_KEY`、`BASE_URL`、`MAIN_MODEL`、`ANALYST_MODEL` 和 `REPORT_MODEL`，选择支持工具调用的 OpenAI Chat Completions 兼容服务。使用文件分析可以让 `DB_ENABLED` 保持关闭。
 
 ```powershell
+# Linux 直接挂载需安装 acl 包，并在支持 POSIX ACL 的文件系统上运行。
+# 仅新建的输出目录在任务执行期间授权给容器用户 65534。
 docker build --pull=false -t ds-analysis:local -f docker/Dockerfile docker
 Push-Location frontend
 npm.cmd ci

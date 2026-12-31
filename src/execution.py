@@ -6,6 +6,7 @@ import ast
 import json
 import os
 import shutil
+import sys
 import subprocess
 import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -18,6 +19,30 @@ from src.storage import Store, StoreError
 MAX_FILE = 25 * 1024 * 1024
 MAX_OUTPUT = 100 * 1024 * 1024
 MAX_LOG = 2 * 1024 * 1024
+
+
+def _set_output_access(directory: Path, *, grant: bool) -> None:
+    """Allow only the sandbox uid to share this fresh Linux bind mount with its owner."""
+    if not sys.platform.startswith('linux') or os.geteuid() == 65534:
+        return
+    # Pin the directory across setfacl and never follow an output symlink.
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        if os.fstat(fd).st_uid != os.geteuid():
+            raise StoreError('Unexpected sandbox output directory owner', 503, 'sandbox_output_acl')
+        if not grant:
+            # Close the ACL mask first, even if removing the entry subsequently fails.
+            os.fchmod(fd, 0o700)
+        args = ['--set', 'u::rwx,u:65534:rwx,g::---,m::rwx,o::---'] if grant else ['-b']
+        try:
+            subprocess.run(['setfacl', *args, '--', f'/proc/self/fd/{fd}'],
+                           pass_fds=(fd,), timeout=5, check=True, capture_output=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            os.fchmod(fd, 0o700)
+            raise StoreError('Linux bind mounts require setfacl and filesystem ACL support',
+                             503, 'sandbox_output_acl') from exc
+    finally:
+        os.close(fd)
 
 
 def validate_analysis_script(code: str) -> None:
@@ -238,6 +263,8 @@ class DockerExecutor:
         stdout_path, stderr_path = logs / 'stdout.txt', logs / 'stderr.txt'
         process = None
         reason = None
+        if not staged:
+            _set_output_access(output, grant=True)
         try:
             with stdout_path.open('wb') as stdout, stderr_path.open('wb') as stderr:
                 process = subprocess.Popen(command, stdout=stdout, stderr=stderr,
@@ -269,6 +296,8 @@ class DockerExecutor:
             raise StoreError(f'Docker execution unavailable: {exc}', 503, 'docker_unavailable') from exc
         finally:
             self._stop(name)
+            if not staged:
+                _set_output_access(output, grant=False)
             if staged:
                 try:
                     staged_files = list(observed_output.rglob('*'))

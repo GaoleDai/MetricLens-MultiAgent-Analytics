@@ -28,7 +28,7 @@ jobs:
       - name: Install Chinese fonts for SVG rendering
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk acl
       - name: Build the isolated analysis image for Docker integration tests
         run: docker build -t ds-analysis:local -f docker/Dockerfile docker
       - run: python -m pip install -r requirements.lock

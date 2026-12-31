@@ -346,8 +346,14 @@ class ReportService:
         # validated chart edit) proves that count. Never trust standalone N,
         # percentages or amounts merely because the same number occurs here.
         allowed_counts=getattr(self,'_top_display_counts',set())
-        residue=re.sub(r'(?<![A-Za-z])Top\s*(\d+)(?!\d)',
-            lambda match:'排名展示' if int(match[1]) in allowed_counts else match[0],residue,flags=re.I)
+        def checked_rank(match):
+            # A number in a column label or metric definition cannot prove a ranking.
+            count = match[1].lstrip('0') or '0'
+            if count not in {str(n) for n in allowed_counts}:
+                raise NeedAnalysis('报告中的排名数量与已登记图表不一致。', 'unbound_prose')
+            return '排名展示'
+
+        residue = re.sub(r'(?<![A-Za-z])Top\s*(\d+)(?!\d)', checked_rank, residue, flags=re.I)
         offenders = unbound_numbers(residue, identifier_tokens(analyses.values()))
         if offenders:
             raise NeedAnalysis('报告文字包含未绑定数值：' + '、'.join(offenders[:6]) +

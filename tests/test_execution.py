@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import shutil
+import sys
 import subprocess
 
 import pytest
@@ -139,3 +140,31 @@ def test_fast_exit_log_limit_is_checked_after_poll_loop(tmp_path, monkeypatch):
         executor.run_python(task, 'print("fast exit")')
     assert not store._index('analyses')
     assert {a.kind for a in store.list_artifacts(task.task_id)} == {'script', 'log'}
+
+
+@pytest.mark.skipif(not sys.platform.startswith('linux'), reason='Linux bind mounts only')
+def test_output_acl_is_temporary_and_scoped(tmp_path):
+    import os
+    from src.execution import _set_output_access
+
+    directory = tmp_path / 'output'
+    directory.mkdir(mode=0o700)
+    untouched = tmp_path / 'input'
+    untouched.mkdir(mode=0o700)
+    def acl(path):
+        return subprocess.check_output(['getfacl', '-cpn', str(path)], text=True)
+    original = acl(untouched)
+    _set_output_access(directory, grant=True)
+    if os.geteuid() != 65534:
+        assert 'user:65534:rwx' in acl(directory)
+    assert 'other::---' in acl(directory)
+    assert acl(untouched) == original
+    _set_output_access(directory, grant=False)
+    assert acl(directory) == original
+    assert acl(untouched) == original
+    link = tmp_path / 'link'
+    link.symlink_to(untouched, target_is_directory=True)
+    if os.geteuid() != 65534:
+        with pytest.raises(OSError):
+            _set_output_access(link, grant=True)
+    assert acl(untouched) == original

@@ -94,7 +94,7 @@ def test_top_display_count_is_bound_without_authorizing_arbitrary_numbers(rankin
         narrative={'summary':'Top2中领先的州为{{metric:'+derived.analysis_id+':leader_category}}。'})
     assert report.status=='completed'
     # A count from the chart cannot authorize a fabricated amount or percent.
-    for bad in ['销售额为2元。','占比为2%。','Top3州销售额报告']:
+    for bad in ['销售额为2元。','占比为2%。','Top3州销售额报告','tOp 3 州','Top 2 与 Top 3']:
         rejected=service.generate(task,[derived.analysis_id],title=bad,formats=['html'])
         assert rejected.status=='need_analysis',bad
 
