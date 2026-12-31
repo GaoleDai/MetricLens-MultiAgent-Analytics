@@ -134,12 +134,28 @@ def test_fast_exit_log_limit_is_checked_after_poll_loop(tmp_path, monkeypatch):
         def wait(self, timeout):
             return 0
 
-    monkeypatch.setattr('src.execution.subprocess.Popen', AlreadyExited)
+    # Intercept the sandbox process only. subprocess.run also uses Popen for
+    # the real Linux ACL setup and teardown, including on this error path.
+    real_popen = subprocess.Popen
+    outputs = []
+
+    def intercept_docker(command, *args, **kwargs):
+        if command[:2] == ['docker', 'run']:
+            mount = next(arg for arg in command if arg.endswith(',dst=/output'))
+            outputs.append(Path(mount.split('src=', 1)[1].split(',dst=', 1)[0]))
+            return AlreadyExited(command, *args, **kwargs)
+        return real_popen(command, *args, **kwargs)
+
+    monkeypatch.setattr('src.execution.subprocess.Popen', intercept_docker)
     monkeypatch.setattr(executor, '_stop', lambda name: None)
     with pytest.raises(StoreError, match='log size limit'):
         executor.run_python(task, 'print("fast exit")')
     assert not store._index('analyses')
     assert {a.kind for a in store.list_artifacts(task.task_id)} == {'script', 'log'}
+    assert len(outputs) == 1
+    if sys.platform.startswith('linux'):
+        assert 'user:65534:' not in subprocess.check_output(
+            ['getfacl', '-cpn', str(outputs[0])], text=True)
 
 
 @pytest.mark.skipif(not sys.platform.startswith('linux'), reason='Linux bind mounts only')
