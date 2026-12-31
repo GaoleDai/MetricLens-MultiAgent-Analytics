@@ -1,203 +1,214 @@
-# DS Studio
+# MetricLens · 多智能体数据分析工作台
 
-[![CI](https://github.com/19238daig/DS-Studio/actions/workflows/ci.yml/badge.svg)](https://github.com/19238daig/DS-Studio/actions/workflows/ci.yml)
+MetricLens 让用户在网页或飞书里查询数据、核对计算口径，并把结果做成可修订的 HTML 或 Excel 报告。数据可以来自 CSV、Excel、静态 HTML 或授权的 PostgreSQL 表。
 
-2026-11-14 全方案补全记录：[实现、真实实验与本地交付](docs/全方案补全_实现与验收.md)。已加入官方 PostgreSQL/SQLite 检查点、后台知识索引、记忆生命周期、受保护 HTTP MCP、三/五/七角色评测，以及独立 HTTPS 演示与备份恢复。继续开发记录见 [多 Worker 租约与故障验收](docs/多Worker租约_实现与故障验收.md)：已实现共享文件系统条件下的租约、fencing、持久预算和双实例接管，跨物理服务器部署尚未验收。
+**Deep Agents** 负责日常分析，复杂任务可启用 **LangGraph** 编排。每份报告保留分析结果与来源的关联，方便复核数字和对比版本。
 
-基于 **React + FastAPI + Deep Agents** 的本地数据分析工作台。通过对话分析 CSV、Excel、静态 HTML 或已授权的 PostgreSQL 数据，生成带交互 SVG 图表的 HTML / Excel 报告，并在后续对话中增量修改报告。
+> **“按客户所在州，列出 2017 年已交付商品成交额前五名，同时列出这些州的支付额。”**
+>
+> **“把结果做成 HTML 报告。再出一版，只保留前三名，其他部分不变。”**
 
-> 仓库包含代码、配置模板、合成评测汇总和技能参考，不包含私人密钥、业务数据或运行账本。独立演示可通过脚本生成合成数据；交互式模型分析需要配置自己的模型服务。
+这两轮对话里有两个容易出错的地方。计算时，同一笔订单可能有多件商品和多次付款。修订时，用户希望缩小排名范围，同时保留第一版报告。
 
-![DS Studio](docs/screenshots/workbench-chat.png)
+| 环节 | MetricLens 如何处理 |
+| --- | --- |
+| 确认口径 | Olist 示例按购买时间筛选已交付订单，按客户州分组，用商品成交额排序。支付额只作对照。 |
+| 分别计算 | 商品成交额汇总商品行的 `price`，不含运费。支付额汇总支付记录的 `payment_value`。两条路径分别关联订单，避免重复计数。 |
+| 交付与修订 | 报告引用已登记的分析结果。已有完整排名且授权仍有效时，可据此缩小范围。新版单独保存，原版仍可下载。 |
 
-## 功能
+<details>
+<summary>查看完整工作台截图</summary>
 
-2026-11-15 多 Worker 验收：完整门禁复核后 822 项通过、10 项条件跳过（1 项环境中断超时在同版本补跑通过），14 项租约专项与双容器故障演练通过。详细证据与限制见上方专项文档。
+![数据对话、报告附件与任务状态](docs/screenshots/workbench-chat.png)
 
-- **Agent 编排**：默认保留主控、分析、报告三角色；可启用七角色 DAG 工作流，按需加入规划、知识检索、SQL 分析与结果校验，支持有限并行、定点修复和节点检查点。四层记忆、按生效日查证及可复用报告流程见 [Agentic Memory 使用指南](docs/agentic-memory.md)。
-- **文件与知识库**：上传 CSV / Excel / HTML，单文件上限 1 GiB；所有角色可读取明确授权的知识库内容。
-- **PostgreSQL**：可选的只读 SQL 分析，支持来源/表范围选择、结果快照、哈希校验及受限身份示例。
-- **报告**：HTML 内嵌交互 SVG；Excel 保留图表预览。报告结论引用已登记指标，默认不复制原始数据整表。
-- **飞书机器人**：在飞书私聊或群内 @ 提问，复用工作台的分析任务和报告版本。配置与本地模拟验收见[飞书接入指南](docs/feishu-connector.md)。
-- **连续修订**：修改文字、章节、图表、Top N 或口径时保留原版，另存修订版；报告附件跟随对应的助手回复。
-- **执行与观测**：生成的 Python 在受限 Docker 中执行；界面显示分派记录、任务状态、响应时间和服务商实际返回的 Token 用量，支持流式进度。
-- **多 Worker**：可选 PostgreSQL 租约模式，支持会话互斥、过期接管、fencing、执行目录隔离及跨接管持久预算；已完成双实例故障注入，共享文件系统部署条件见专项验收文档。
-- **上下文优化**：按角色裁剪工具、复用有效分析、按需读取配置、保护完整需求并停止无进展循环。复杂分析仍可能需要较长时间。
+网页端显示名为 DS Studio。图中展示一次文件分析的报告交付，右侧可展开数据来源、耗时和运行记录。
 
-架构与边界见 [架构说明](docs/ARCHITECTURE.md)。
+</details>
 
-## 本地交付包
+## Agent 如何协作
 
-通过检查后可生成源码 ZIP，包含当前修改和未提交的新源码、方案文档与合成评测汇总。脚本会排除私人数据、密钥配置和运行文件，检查常见凭据及本机已知密钥，并为每个文件登记 SHA-256；不改动 Git 暂存区，也不会自动发布。
+React 工作台经 FastAPI 提交请求。飞书连接器和 MCP 的 `run_analysis` 工具复用同一个任务服务。服务先写入任务账本并返回任务 ID，独立 Worker 再领取任务。网页通过 SSE 接收进度，刷新页面后也能按任务 ID 查询状态。
 
-```powershell
-.\.venv\Scripts\python.exe scripts/export_release.py build --output .runtime/releases/ds-studio-source.zip
-.\.venv\Scripts\python.exe scripts/export_release.py verify --output .runtime/releases/ds-studio-source.zip
+```mermaid
+flowchart TD
+    Web["React · FastAPI"] --> S["任务账本与 Worker"]
+    Feishu["飞书机器人"] --> S
+    MCP["MCP 客户端"] --> S
+    S -->|规则命中| F["指标快查 / 局部修订"]
+    S -->|需要模型| M["主控 Agent"]
+    M -->|默认 · Deep Agents| A["分析 Agent"]
+    M -->|可选 · LangGraph| P["规划 Agent"]
+    A --> B["登记指标与分析结果"]
+    B --> R["直接回答 / 报告 Agent"]
+    P --> X["按需调度检索、SQL、统计"]
+    X --> V["规则检查与校验 Agent"]
+    F --> E["交付答案或版本化报告"]
+    R --> E
+    V -->|通过| E
+    classDef entry fill:#f1f5f9,stroke:#94a3b8,color:#1e293b
+    classDef core fill:#e8efff,stroke:#6585cf,color:#19366e
+    classDef result fill:#e3f5ed,stroke:#50a389,color:#124b3b
+    class Web,Feishu,MCP,F entry
+    class S,M,A,P,X,B core
+    class E,R,V result
 ```
 
-输出路径必须尚不存在。包内 `SOURCE_MANIFEST.json` 记录工作树源码及实现指纹；源码包不代表 Git 提交或正式发布版本。HTTPS 演示、账号位置与备份恢复步骤见 [完整交付记录](docs/全方案补全_实现与验收.md)。
+图中展示新建分析的主要路径。已有结果满足复用条件时，主控可以跳过分析阶段。DAG 中的报告由报告角色在校验通过后生成。
 
-## 环境
+### 默认三角色
 
-- Node.js **22.12+**，用于构建 React / TypeScript 前端。
-- Python **3.11–3.13**；项目已在 Windows + Python 3.13 环境验证。
-- Docker Desktop / Linux Engine，用于生成代码的隔离执行和图表导出。
-- 兼容 OpenAI Chat Completions 的模型服务；默认适配阿里云百炼 DashScope。
-- 可选 PostgreSQL **18**，仅在启用数据库功能时需要。
+`Deep Agents` 按任务创建主控、分析和报告三个角色。主控判断需要查询、澄清还是修订。分析角色调用文件、数据库或沙箱工具，登记计算结果。报告角色读取这些结果，缺少必要指标时可以请求补算。角色按需调用，一次提问不一定经过三个模型。
 
-依赖版本锁定在 `requirements.lock` 和 `docker/requirements.lock`。不同模型可能对思考模式、工具调用或流式参数有不同要求，替换提供商时请检查 `src/llm.py`。
+例如，用户刚查完均值，接着要求把已有结果整理成标准报告。满足复用条件时，系统重新核对文件版本与访问权限，直接调用报告渲染工具，省去一次报告文案生成。若输入文件已变更，旧结果不能直接沿用。
 
-## 快速开始（Windows PowerShell）
+### 可选七角色工作流
+
+在本机 `.env` 中设置 `WORKFLOW_V2_ENABLED=true` 和 `WORKFLOW_ROLE_PROFILE=seven`，重启 API 与 Worker。主控保留任务入口，规划角色提交结构化依赖图，调度器只执行本次计划需要的节点。
+
+| 角色 | 输入与输出 | 执行约束 |
+| --- | --- | --- |
+| 主控 | 用户请求、当前会话 → 任务类型或澄清问题 | 选源受当前授权范围约束 |
+| 规划 | 任务目标 → 带依赖和验收条件的 `PlanSpec` | 拒绝循环依赖、非法授权和缺失校验的计划 |
+| 知识检索 | 业务术语 → 可定位的原文片段 | 只接受本次检索实际返回的引用 |
+| SQL 分析 | 授权表、指标口径 → 查询快照 | 只读身份与 SQL 语法树检查共同限制执行 |
+| 统计分析 | 文件或上游结果 → 指标、表格和图表 | 生成的 Python 在 Docker 沙箱内执行 |
+| 结果校验 | 上游证据 → 通过、澄清或指定修复节点 | 模型不能覆盖程序判定的硬性错误 |
+| 报告生成 | 通过校验的分析结果 → HTML 或 Excel | 发布前再次检查证据，修订另存为新版本 |
+
+**谁负责调度？** LangGraph 的外层状态图循环执行 `schedule_wave`。应用调度器从业务依赖图中选出前置条件已满足的节点。统计和报告沿用 Deep Agents，规划、检索、SQL 和校验通过 LangChain 的 `create_agent` 装配各自允许的工具。默认最多 8 个业务节点，最多 2 个节点并行，每个节点最多尝试 2 次。
+
+**失败后从哪里继续？** 假设知识检索和 SQL 查询互相独立，校验发现 SQL 选错了分组维度。若校验返回合法的修复目标且预算允许，调度器只重跑 SQL 和依赖它的后续节点。重新发起任务时，还要比对输入哈希、授权范围与实现指纹。恢复以业务节点为单位，工具调用中途无法逐步续跑。
+
+## 怎么核对一个数字
+
+假设一笔订单有两件商品，单价分别为 60 和 40，另有两笔付款，金额分别为 70 和 35。直接将商品行与支付行按订单号连接，会得到四行，汇总后错误地得到成交额 200、支付额 210。按各自粒度聚合后，正确结果是 **成交额 100、支付额 105**。仅凭这两个数字无法判断差额的原因。
+
+在工作台的「工程中心 → 指标口径」可以查看示例指标的定义、粒度与依赖。任务完成后，在「采用的口径与证据」核对本次使用的版本、来源字段与结果哈希。以下几类信息承担不同职责。
+
+| 信息 | 作用 | 实现位置 |
+| --- | --- | --- |
+| 指标与业务关系 | 定义订单、商品、支付等实体的关系及可用维度，区分成交额和支付额 | `config/metrics/`、`src/semantic.py` |
+| 知识库 | 混合检索用 RRF 融合 BM25 与向量排名，可启用本地交叉编码器重排。返回前复核文件权限 | `src/backends.py`、`src/retrieval.py`、`src/vector_index.py` |
+| 四层记忆 | 会话元数据提供当前环境，个人档案保存偏好，摘要定位历史任务，滑动窗口保留近期对话 | `src/agentic_memory.py`、`src/memory.py` |
+| 计算证据 | 保留指标定义、来源版本、查询快照和产物哈希。历史对话可帮助定位结果，引用前仍需验证 | `src/agent_runtime.py`、`src/workflows/persistence.py` |
+| 报告 | HTML 内嵌交互式 SVG，Excel 可包含图表预览。报告版本与对应任务关联 | `src/reporting.py`、`src/agents.py` |
+
+## 本地运行
+
+以下命令适用于 Windows PowerShell。准备 Python 3.11–3.13 和 Git。先跑离线示例只需 Python 环境，启动网页还需要 Node.js 22.12+。执行模型生成的 Python 需要 Docker。
 
 ```powershell
-git clone https://github.com/19238daig/DS-Studio.git
-cd DS-Studio
+git clone https://github.com/GaoleDai/MetricLens-MultiAgent-Analytics.git
+Set-Location MetricLens-MultiAgent-Analytics
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.lock
 .\.venv\Scripts\python.exe -m pip check
-Copy-Item .env.example .env
 ```
 
-编辑本机 `.env`，填写 `API_KEY`、`BASE_URL` 与模型名称。**不要将 `.env` 提交到 GitHub。** 数据库默认关闭；文件分析不要求数据库连接。
+### 不配置密钥，先验证两种工作流
 
-启动 Docker，然后构建沙箱镜像：
+```powershell
+.\.venv\Scripts\python.exe scripts/eval_workflows.py --variant legacy --max-cases 5
+.\.venv\Scripts\python.exe scripts/eval_workflows.py --variant dag --max-cases 5
+```
+
+脚本在隔离目录生成一列金额 `10, 20, 30, 50, 90`。它用预设模型响应驱动真实工具，把登记的均值、总和、非空计数、中位数和样本标准差与 Python 标准库计算值逐项比对。运行记录保存在 `.runtime/workflow-evaluations/`。
+
+| 公开版本 `a42f95d` 的本地验证 | 结果 | 覆盖范围 |
+| --- | ---: | --- |
+| 默认路径 `legacy` | 5 / 5 | 工具调用、指标登记、数值核对 |
+| 可选路径 `dag` | 5 / 5 | 同一组输入，增加计划提交与校验节点 |
+| 编排和报告版本回归 | 28 / 28 | 包括非法计划、并行隔离、定点重试、取消、源文件变更和修订失败后保留原件 |
+
+两条路径使用同一组 5 道合成题。预设响应固定了工具选择，这些结果只能验证执行逻辑，无法衡量模型自主规划能力或实际问答准确率。要复跑第三行，执行下方命令。
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests/test_workflow_contracts.py tests/test_workflow_execution.py tests/test_report_versions.py
+```
+
+### 启动网页工作台
+
+```powershell
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+```
+
+首次安装时复制模板。已有 `.env` 时保留原文件。填写 `API_KEY`、`BASE_URL`、`MAIN_MODEL`、`ANALYST_MODEL` 和 `REPORT_MODEL`，选择支持工具调用的 OpenAI Chat Completions 兼容服务。使用文件分析可以让 `DB_ENABLED` 保持关闭。
 
 ```powershell
 docker build --pull=false -t ds-analysis:local -f docker/Dockerfile docker
-```
-
-构建 React 前端（首次运行或前端代码更新后）：
-
-```powershell
-cd frontend
-npm ci
-npm run build
-cd ..
-```
-
-启动工作台：
-
-```powershell
+Push-Location frontend
+npm.cmd ci
+npm.cmd run build
+Pop-Location
 powershell -ExecutionPolicy Bypass -File scripts/start.ps1
 ```
 
-- React 问答界面：<http://127.0.0.1:8000/>（与 API 同源）
-- FastAPI 文档：<http://127.0.0.1:8000/docs>
-- 健康检查：<http://127.0.0.1:8000/api/v1/health>
+打开 `http://127.0.0.1:8000/`。新建对话，上传带有数值列 `amount` 的 CSV，依次尝试以下请求。
 
-停止脚本管理的进程：
+1. “计算 amount 的均值，只给出这个值。”
+2. “把刚才的分析整理成 HTML 报告。”
+3. “只把报告标题改为《订单金额分析》，保留其他内容。”
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/stop.ps1
-```
+在两条报告回复下分别打开附件，即可核对原版和修订版。若任务一直排队，检查 `http://127.0.0.1:8000/api/v1/health` 和 Worker 状态。API 文档位于 `/docs`。停止服务用 `powershell -ExecutionPolicy Bypass -File scripts/stop.ps1`。
 
-需要查看前台输出时，在两个终端分别启动：
+## 可选接入与运维
 
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn src.api:app --host 127.0.0.1 --port 8000
-.\.venv\Scripts\python.exe worker.py
-```
+<details>
+<summary>PostgreSQL 数据源与 Olist 示例</summary>
 
-macOS / Linux 可使用 `.venv/bin/python` 分别执行上述两个 Python 入口；PowerShell 进程管理脚本主要面向 Windows。完整平台组合尚未全部验证。
-
-前端热更新开发：运行 `powershell -ExecutionPolicy Bypass -File scripts/dev.ps1`，打开 <http://127.0.0.1:5173/>，Vite 将 `/api` 代理到 FastAPI。生产模式不启动 Node 服务。
-
-
-## 使用
-
-1. 在侧栏新建对话，上传自己的文件，或将可公开使用的材料放到本机 `KB/`。
-2. 直接提问。工作台默认从当前授权范围内选择来源，例如“白葡萄酒的平均 pH 值是多少？”。有多个合理来源时会先询问，也可切换到“手动限定”或“不用数据”。
-3. 说明希望生成的报告和格式。报告完成后可在对应回复下查看来源、预览和下载。
-4. 继续说明修改目标，例如“删除建议章节”“将地区排名改为 Top 10”。原文件保留，新版附在新的回复下。
-
-配置与真实验收见 [自动选源使用与验收](docs/自动选源_使用与验收.md)。
-
-`KB/` 和其他运行目录会在启动/使用时创建。不要将从第三方取得的数据或含个人信息的数据随代码提交。
-
-## 可选 PostgreSQL
-
-在 `.env` 中配置 `DB_ENABLED`、连接地址、独立管理身份和只读查询身份。自行准备 Olist 数据时，将 `DB_DATASET_DIR` 指向本机 CSV 目录；数据集不随仓库提供。
+自备 Olist 数据集，在 `.env` 配置 `DB_ENABLED`、`DB_DATASET_DIR`、连接地址和独立的管理、只读身份。先检查目标库。
 
 ```powershell
 .\.venv\Scripts\python.exe scripts/db_manage.py status
-# 确认目标库正确后，初始化项目对象和独立只读身份：
-.\.venv\Scripts\python.exe scripts/db_manage.py bootstrap
-.\.venv\Scripts\python.exe scripts/db_manage.py import
 ```
 
-导入和迁移会改变所配置数据库，请先阅读 [数据库说明](db/README.md)。Agent 不接收数据库管理密码，也不执行写入 SQL。
+确认目标为可写入的示例库后，依次运行 `scripts/db_manage.py bootstrap` 和 `scripts/db_manage.py import`。这两个管理命令会修改数据库。Agent 查询使用独立只读身份，`src/database/policy.py` 检查单条 SELECT 的语法树、允许访问的表和函数。
 
-## 目录与私有文件
+要复现开头的排名，在「指标口径 → 组合查询」选择已交付商品成交额和已交付订单支付额，按客户州分组，按商品成交额排序。时间范围从 2017-01-01 到 2018-01-01，结束日不计入，最多返回 5 组。
 
-| 路径 | 用途 | 提交到 GitHub |
-| --- | --- | --- |
-| `frontend/`、`src/`、`templates/` | React 界面、API、Agent、数据与报告实现 | 是 |
-| `config/`、`skills/`、`vendor/` | 提示词、项目适配和带许可证的技能参考 | 是 |
-| `db/migrations/`、`docker/`、`scripts/`、`tests/` | 迁移、沙箱、工具和自动化测试 | 是 |
-| `.env.example` | 无凭据的配置模板 | 是 |
-| `.env`、`KB/`、`input/`、`datasets/`、`data/` | 本机密钥和数据集 | **否** |
-| `state/`、`memory/`、`report/`、`script_output/`、`.runtime/` | 会话、记忆、报告和中间产物 | **否** |
+</details>
 
-UI/UX Pro Max 技能目录里的 CSV 是上游公开的设计参考目录，不是用户分析数据。其来源、版本和许可证见 [第三方声明](THIRD_PARTY_NOTICES.md)。
+<details>
+<summary>飞书机器人与 MCP 客户端</summary>
 
-## 开发与安全
+飞书连接器默认关闭。启用前需要 PostgreSQL 平台账号、工作空间和可用的 Worker。在「工程中心 → 用户与空间」管理绑定。将 `config/feishu.env.example` 复制为本机 `.env.feishu`，填写应用凭据与允许的租户，在飞书应用配置长连接和消息事件。将 `FEISHU_ENABLED` 设为 `true`，完成权限配置与发布后检查并启动连接器。
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q
-.\.venv\Scripts\python.exe scripts/diagnose.py
-.\.venv\Scripts\python.exe scripts/check_publication.py
-# 本地质量门禁（不依赖 GitHub）：pytest + 前端 typecheck/build
-powershell -ExecutionPolicy Bypass -File scripts/ci.ps1
+.\.venv\Scripts\python.exe -m pip install -c requirements.lock lark-oapi==1.7.3
+.\scripts\feishu.ps1 -Action Check
+.\scripts\feishu.ps1 -Action Start
 ```
 
-测试使用临时工作区和合成数据；部分测试需要本机 PostgreSQL 工具或 Docker。真实模型诊断需要显式参数，可能产生服务商费用。前端验证在 `frontend/` 运行 `npm test`、`npm run typecheck` 和 `npm run test:e2e`；E2E 使用隔离 API / Worker，不调用付费模型。详情见 [开发说明](docs/DEVELOPMENT.md)。
+私聊与群聊的授权范围分开设置。连接器核对任务和报告归属后才上传附件。链接模式、文件大小及应用权限会影响交付方式。
 
-默认本地模式关闭账号平台；启用平台模式后提供账号、工作空间和角色授权。当前仍采用单协调器与共享工作目录，面向公网部署需配置认证、HTTPS 和演示配额。请阅读 [安全说明](SECURITY.md)。模型生成的定性解释仍需人工判断，指标绑定与来源检查不等于证明所有结论正确。
+本地 MCP 客户端可以用 `.venv\Scripts\python.exe -m src.mcp_server` 启动 stdio 服务。`run_analysis` 返回任务 ID，客户端用 `get_analysis_task` 查询结果，执行分析仍需 Worker。
 
-## 多提供商容灾与成本
+</details>
 
-- **提供商 fallback**：在 `.env` 用 `LLM_FALLBACKS`（JSON 数组，每项 `{"base_url": "...", "api_key": "...", "models": {"analyst": "备用模型名"}}`）登记备用提供商。瞬时故障自动切换；已经输出部分流时停止，避免拼接不同尝试。用量使用返回的真实模型名记录；非瞬时错误不静默切换。
-- **成本估算**：`.env` 用 `PRICING_OVERRIDES`（`{"模型": [输入价, 输出价]}`，USD/M tokens）提供核验过的价格。没有配置价格时显示“未定价”，部分模型有价时标记 partial；估算不等于供应商账单。
+<details>
+<summary>开发、部署与故障排查</summary>
 
-## 评测与可观测性
+- 热更新开发用 `scripts/dev.ps1`，Vite 默认监听 `127.0.0.1:5173`。也可分别运行 `python -m uvicorn src.api:app --host 127.0.0.1 --port 8000` 和 `python worker.py`，两者应使用同一虚拟环境和工作目录。
+- 构建沙箱镜像后可以用 `docker compose up -d --build` 启动 API 与 Worker。先停止共用相同目录的本机服务。只有 Worker 需要访问 Docker socket。
+- 单机默认使用单 Worker 模式。租约模式要求 PostgreSQL 平台元数据、PostgreSQL 检查点和共享存储。双实例接管的验证范围限于同机环境。
+- `LLM_FALLBACKS` 配置备用服务。若模型已输出部分流式内容，系统停止本轮切换，避免混合两次响应。`PRICING_OVERRIDES` 用于估算费用，实际账单以供应商为准。
+- `scripts/diagnose.py` 用于本地诊断。`scripts/ci.ps1` 运行后端分批测试及前端检查。前端端到端测试在 `frontend/` 下执行 `npm.cmd run test:e2e`。
 
-- **检索质量评测**：`src/retrieval_evals.py` 提供 recall@k / MRR / nDCG@k 指标；`tests/evals/retrieval_cases.json` 为标注用例（query + 期望片段子串）。`tests/test_retrieval_evals.py` 在 pytest 中作为回归门禁（本地确定性 embedder；本机 Ollama 可达时自动追加 bge-m3 加强门禁）。对真实 KB 运行：`.\.venv\Scripts\python.exe scripts/eval_retrieval.py --cases 你的用例.json [--min-recall 0.9 --min-mrr 0.8]`，不达标退出码为 1。
-- **LLM-as-judge**：`src/llm_judge.py` 评审最终回答的 faithfulness（0-10）、编造风险与具体问题；仅在 `scripts/eval_live.py --judge` 显式启用（调用配置的模型服务，可能产生费用），可用 `JUDGE_MODEL` 指定评审模型。
-- **OpenTelemetry 追踪**：在 `.env` 设置 `OTEL_EXPORTER_OTLP_ENDPOINT`（或 `OTEL_ENDPOINT`）后，每次任务导出一条完整 trace（`task.execute` → 派发 → Agent/工具/沙箱 span），OTLP/HTTP 协议，可接 Langfuse / Jaeger / 任意 OTLP Collector。不设置时为零开销 no-op；span 只携带白名单结构字段，不导出提示词与数据。依赖见 `pyproject.toml` 的 `[observability]` 可选组。
+</details>
 
-## Docker Compose 整栈部署（可选）
+<details>
+<summary>检索评测、模型评审与追踪</summary>
 
-```powershell
-# 沙箱镜像仍需先构建一次
-docker build --pull=false -t ds-analysis:local -f docker/Dockerfile docker
-docker compose up -d --build   # API + Worker，复用宿主机 PostgreSQL 18
-```
+检索评测用标注片段计算 Recall@K、MRR 与 nDCG@K。可通过 `tests/test_retrieval_evals.py` 查看固定测试集和断言。可选的 `RERANKER_MODEL_PATH` 指向本地重排模型。
 
-界面同为 <http://127.0.0.1:8000/>。先停止本地服务，避免两套协调器共用目录。默认通过 `host.docker.internal` 连接本机 PostgreSQL/Ollama；容器需获数据库连接许可。只有 Worker 挂载 Docker socket；分析沙箱通过命名卷子目录获得选定文件。Windows 需 Docker Desktop。镜像源可通过 NODE_IMAGE、PYTHON_IMAGE、DOCKER_CLI_IMAGE 构建参数覆盖。
+显式运行 `scripts/eval_workflows.py --live` 会调用已配置的模型服务并可能产生费用。`scripts/eval_live.py --judge` 可对回答和证据的一致性做模型评审。检索命中、数值计算和答案可信度是不同的评价对象。
 
-## 五阶段工程升级与演示
+安装可选的 `observability` 依赖并设置 `OTEL_EXPORTER_OTLP_ENDPOINT`，可以追踪任务分派、模型调用、工具和沙箱各阶段耗时。Token 用量以供应商返回的数据为准。
 
-实施说明、前端操作、验证边界与恢复方式见 [工程升级实施与演示指南](docs/工程升级实施与演示指南.md)。工作台新增“工程中心”：能力状态、质量评测、指标口径、用户与空间、部署与观测。
+</details>
 
-首次启用平台需先停止服务，运行 `.venv/Scripts/python.exe scripts/setup_platform.py`，再启动。它增量创建独立 schema/账号并迁移旧元数据，保留旧文件；默认所有者初始凭据仅写入本机 `.runtime/project-upgrade-20261104/local-owner-credentials.txt`。启用后需要登录，PostgreSQL 成为元数据权威源。
+## 安全边界与许可
 
-离线基准 100 条是组件回归成绩，不代表模型问答准确率。临时工作区默认隔离 `.env`、禁用平台数据库与远程嵌入；数据库集成测试使用显式启用的一次性测试库。本地门禁 `scripts/ci.ps1` 默认执行后端和前端单元测试。
+默认面向本地使用。对外提供服务前需单独配置身份认证、工作空间权限、HTTPS 和资源配额。生成的 Python 在禁网、非 root 的 Docker 沙箱中运行。文件和数据库访问仍由应用层检查。程序能核对指标与来源，业务归因仍需结合实际情况判断。
 
-## 七角色 DAG 工作流
-
-在本机 `.env` 设置 `WORKFLOW_V2_ENABLED=true`，重启 API 和 Worker 后，新复杂任务通过“主控 → 规划 → 按需检索/SQL/统计 → 校验 → 报告”执行。默认最多 8 个业务节点、2 个并行专家、12 次模型尝试；单指标和已有报告局部修订继续使用快速路径。新增角色的独立模型可用 `PLANNER_MODEL`、`RETRIEVER_MODEL`、`SQL_ANALYST_MODEL`、`VERIFIER_MODEL` 配置，留空沿用对应主控/分析模型。
-
-任务检查面板显示节点依赖、状态、尝试和预算，并按需读取指标证据。失败后使用已有“重新运行”：只复用输入、授权和实现指纹仍有效的完成节点，校验与报告重新执行。恢复粒度是业务节点，不是工具内部调用或 Token；不提供跨机器 Worker 故障转移。
-
-无付费模型的合成文件契约对照：
-
-```powershell
-.venv\Scripts\python.exe scripts/eval_workflows.py --variant dag --max-cases 5
-.venv\Scripts\python.exe scripts/eval_workflows.py --variant legacy --max-cases 5
-```
-
-这些成绩验证工具与工作流契约，不表示真实模型准确率。真实模型需显式增加 `--live`，仅在隔离目录使用合成文件，按每任务预算调用已配置服务商。说明、实现边界与验收记录见 [七 Agent 实施指南](docs/七Agent工作流_实施与验收.md)。
-
-## 许可证
-
-项目原创代码采用 [MIT](LICENSE)。第三方技能保留其 Apache-2.0 / MIT 等原许可证，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。外部模型服务和数据集的使用条款需分别遵守。
+不要提交 `.env`、`.env.feishu`、业务数据、记忆、报告或任务账本。仓库提供配置模板与合成示例。原创代码采用 MIT 许可，第三方组件与技能的许可列在 `THIRD_PARTY_NOTICES.md`。
