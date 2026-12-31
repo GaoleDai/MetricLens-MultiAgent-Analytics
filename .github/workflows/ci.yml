@@ -22,7 +22,7 @@ jobs:
       - name: Enable disposable PostgreSQL clusters
         shell: bash
         run: |
-          pg_init=$(rg --files /usr/lib/postgresql | rg '/bin/initdb$' | sort -V | tail -n 1)
+          pg_init=$(find /usr/lib/postgresql -path '*/bin/initdb' -executable | sort -V | tail -n 1)
           test -n "$pg_init" || { echo 'PostgreSQL initdb tools are required for isolated database tests'; exit 1; }
           dirname "$pg_init" >> "$GITHUB_PATH"
       - run: python -m pip install -r requirements.lock
